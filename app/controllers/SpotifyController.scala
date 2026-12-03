@@ -24,10 +24,6 @@ class SpotifyController @Inject()(
   crawlManager: CrawlManager
 )(implicit ec: ExecutionContext) extends InjectedController {
 
-  def getCrawlStatus(id: String) = Action {
-    crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
-  }
-
   def crawlArtistsFromSongs() = {
     def setArtistSpotifyId(song: Song, artist: Artist, spotifyArtists: Seq[SpotifyArtist]) = {
       def saveAuto(spotifyId: String) = crawlArtistDAO.saveAuto(

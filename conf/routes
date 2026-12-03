@@ -56,13 +56,16 @@ GET     /cache/invalidate                controllers.CacheController.invalidate(
 
 GET     /spotify/find                    controllers.SpotifyController.find(query: String)
 GET     /spotify/crawl-artists           controllers.SpotifyController.crawlArtistsFromSongs()
-GET     /spotify/crawl/:id               controllers.SpotifyController.getCrawlStatus(id: String)
+
+GET     /youtube/crawl-song-videos       controllers.YoutubeController.crawlSongVideos()
+
+GET     /crawl/:id                        controllers.CrawlController.status(id: String)
+DELETE  /crawl/:id                        controllers.CrawlController.cancel(id: String)
 
 GET     /wikidata/crawl-artists-spotify  controllers.WikidataController.crawlArtistsFromSpotify()
 GET     /wikidata/crawl-artist-details   controllers.WikidataController.crawlArtistDetails()
 GET     /wikidata/crawl-album-details    controllers.WikidataController.crawlAlbumDetails()
 GET     /wikidata/crawl-song-details     controllers.WikidataController.crawlSongDetails()
-GET     /wikidata/crawl/:id              controllers.WikidataController.getCrawlStatus(id: String)
 
 GET     /wikipedia/find                  controllers.WikipediaController.find(url: String)
 GET     /wikipedia/reload                controllers.WikipediaController.reload(url: String)
@@ -72,7 +75,6 @@ GET     /musicbrainz/crawl-artist-details  controllers.MusicbrainzController.cra
 GET     /musicbrainz/crawl-album-details   controllers.MusicbrainzController.crawlAlbumDetails()
 GET     /musicbrainz/crawl-song-details    controllers.MusicbrainzController.crawlSongDetails()
 GET     /musicbrainz/crawl-albums          controllers.MusicbrainzController.crawlAlbums()
-GET     /musicbrainz/crawl/:id             controllers.MusicbrainzController.getCrawlStatus(id: String)
 GET     /musicbrainz/find                  controllers.MusicbrainzController.find()
 GET     /coverartarchive/crawl-albums      controllers.CoverArtArchiveController.crawlAlbums()
 

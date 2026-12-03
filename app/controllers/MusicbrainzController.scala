@@ -22,10 +22,6 @@ class MusicbrainzController @Inject()(
   crawlManager: CrawlManager
 )(implicit ec: ExecutionContext) extends InjectedController {
 
-  def getCrawlStatus(id: String) = Action {
-    crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
-  }
-
   def crawlArtistDetails() = {
     Action.andThen(authenticateAdmin).async { implicit request =>
       Future.successful(crawlManager.startCrawl("artist-details", "musicbrainz:artist-details")(artistDAO.getAll())(

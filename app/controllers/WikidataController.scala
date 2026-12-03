@@ -26,10 +26,6 @@ class WikidataController @Inject()(
   crawlManager: CrawlManager
 )(implicit ec: ExecutionContext) extends InjectedController {
 
-  def getCrawlStatus(id: String) = Action {
-    crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
-  }
-
   def crawlArtistsFromSpotify() = {
     Action.async { implicit request =>
       Future.successful(crawlManager.startCrawl("artists-spotify", "wikidata:artists-spotify") {
