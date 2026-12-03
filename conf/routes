@@ -57,6 +57,11 @@ GET     /cache/invalidate                controllers.CacheController.invalidate(
 GET     /spotify/find                    controllers.SpotifyController.find(query: String)
 GET     /spotify/crawl-artists           controllers.SpotifyController.crawlArtistsFromSongs()
 
+GET     /youtube/crawl-song-videos       controllers.YoutubeController.crawlSongVideos()
+
+GET     /crawl/:id                        controllers.CrawlController.status(id: String)
+DELETE  /crawl/:id                        controllers.CrawlController.cancel(id: String)
+
 GET     /wikidata/crawl-artists-spotify  controllers.WikidataController.crawlArtistsFromSpotify()
 GET     /wikidata/crawl-artist-details   controllers.WikidataController.crawlArtistDetails()
 GET     /wikidata/crawl-album-details    controllers.WikidataController.crawlAlbumDetails()
