@@ -3,8 +3,7 @@ package controllers
 import model.AlbumCrawlField
 import model.db.dao.{AlbumDAO, ArtistDAO, MBDataDAO, SongDAO}
 import play.api.mvc._
-import util.FutureUtil
-import util.crawl.{AutoIfUnique, CrawlHelper}
+import _root_.util.crawl.{AutoIfUnique, CrawlHelper, CrawlManager}
 import util.musicbrainz.{MusicbrainzAPI, MusicbrainzCrawler}
 
 import jakarta.inject._
@@ -19,46 +18,48 @@ class MusicbrainzController @Inject()(
   songDAO: SongDAO,
   crawlHelper: CrawlHelper,
   mbDataDAO: MBDataDAO,
-  musicbrainzCrawler: MusicbrainzCrawler
+  musicbrainzCrawler: MusicbrainzCrawler,
+  crawlManager: CrawlManager
 )(implicit ec: ExecutionContext) extends InjectedController {
+
+  def getCrawlStatus(id: String) = Action {
+    crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
+  }
+
   def crawlArtistDetails() = {
     Action.andThen(authenticateAdmin).async { implicit request =>
-      artistDAO.getAll().flatMap{ artists =>
-        FutureUtil.traverseSequentially(artists)(musicbrainzCrawler.crawlArtistDetails)
-      } map { _ =>
-        Ok
-      }
+      Future.successful(crawlManager.startCrawl("artist-details", "musicbrainz:artist-details")(artistDAO.getAll())(
+        musicbrainzCrawler.crawlArtistDetails,
+        artist => artist.name
+      ))
     }
   }
 
   def crawlAlbumDetails() = {
     Action.andThen(authenticateAdmin).async { implicit request =>
-      albumDAO.getAll().flatMap{ albums =>
-        FutureUtil.traverseSequentially(albums) { album =>
+      Future.successful(crawlManager.startCrawl("album-details", "musicbrainz:album-details")(albumDAO.getAll())(
+        album =>
           artistDAO.get(album.artistId) flatMap { artist =>
             musicbrainzCrawler.crawlAlbumDetails(album, artist)
-          }
-        }
-      } map { _ =>
-        Ok
-      }
+          },
+        album => album.title
+      ))
     }
   }
 
   def crawlSongDetails() = {
     Action.andThen(authenticateAdmin).async { implicit request =>
-      songDAO.getAll().flatMap{ songs =>
-        FutureUtil.traverseSequentially(songs)(musicbrainzCrawler.crawlSongDetails)
-      } map { _ =>
-        Ok
-      }
+      Future.successful(crawlManager.startCrawl("song-details", "musicbrainz:song-details")(songDAO.getAll())(
+        musicbrainzCrawler.crawlSongDetails,
+        song => song.title
+      ))
     }
   }
 
   def crawlAlbums() = {
     Action.andThen(authenticateAdmin).async { implicit request =>
-      albumDAO.getAll().flatMap{ albums =>
-        FutureUtil.traverseSequentially(albums) { album =>
+      Future.successful(crawlManager.startCrawl("albums", "musicbrainz:albums")(albumDAO.getAll())(
+        album =>
           artistDAO.get(album.artistId) flatMap { artist =>
             musicbrainzAPI.searchAlbum(album, artist) flatMap { releaseGroups =>
               for {
@@ -69,13 +70,14 @@ class MusicbrainzController @Inject()(
                   comment = s"Musicbrainz search (${artist.musicbrainzId.getOrElse(artist.name)})",
                   strategy = AutoIfUnique
                 )
-              } yield Thread.sleep(1000)
+              } yield {
+                Thread.sleep(1000)
+                releaseGroups.map(releaseGroup => s"musicbrainzId=${releaseGroup.id} (${releaseGroup.title})")
+              }
             }
-          }
-        }
-      } map { _ =>
-        Ok
-      }
+          },
+        album => album.title
+      ))
     }
   }
 

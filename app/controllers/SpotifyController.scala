@@ -7,10 +7,11 @@ import jakarta.inject._
 import model.db.dao.{AlbumDAO, ArtistDAO, CrawlArtistDAO, SongDAO}
 import play.api.libs.json.Json
 import play.api.mvc._
-import util.FutureUtil
+import _root_.util.FutureUtil
+import _root_.util.crawl.CrawlManager
 import util.spotify.{SpotifyAPI, SpotifyArtist}
 
-import scala.concurrent.ExecutionContext
+import scala.concurrent.{ExecutionContext, Future}
 
 @Singleton
 class SpotifyController @Inject()(
@@ -19,8 +20,13 @@ class SpotifyController @Inject()(
   songDAO: SongDAO,
   artistDAO: ArtistDAO,
   crawlArtistDAO: CrawlArtistDAO,
-  dataCache: DataCache
+  dataCache: DataCache,
+  crawlManager: CrawlManager
 )(implicit ec: ExecutionContext) extends InjectedController {
+
+  def getCrawlStatus(id: String) = Action {
+    crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
+  }
 
   def crawlArtistsFromSongs() = {
     def setArtistSpotifyId(song: Song, artist: Artist, spotifyArtists: Seq[SpotifyArtist]) = {
@@ -57,19 +63,19 @@ class SpotifyController @Inject()(
     }
 
     Action.async { implicit request =>
-      spotifyAPI.getToken() flatMap { token =>
-        songDAO.getAll().flatMap{ songs =>
-          val songsWithSpotifyId = songs.flatMap { song =>
-            song.spotifyId.map(spotifyId => (song, spotifyId))
-          }
-          FutureUtil.traverseSequentially(songsWithSpotifyId) { case (song, spotifyId) =>
+      Future.successful(crawlManager.startCrawl("artists", "spotify:artists") {
+        spotifyAPI.getToken().flatMap { token =>
+          songDAO.getAll().map(_.flatMap(song => song.spotifyId.map(spotifyId => (song, spotifyId, token))))
+        }
+      }(
+        { case (song, spotifyId, token) =>
             spotifyAPI.getArtistsFromTrack(token, spotifyId) flatMap { spotifyArtists =>
               val mainArtist = for {
                 artist <- artistDAO.get(song.artistId)
                 _ <- setArtistSpotifyId(song, artist, spotifyArtists)
               } yield Thread.sleep(1000)
 
-              song.secondArtistId match {
+              val artistUpdates = song.secondArtistId match {
                 case Some(secondArtistId) => mainArtist.flatMap{ _ =>
                   for {
                     artist <- artistDAO.get(secondArtistId)
@@ -78,12 +84,11 @@ class SpotifyController @Inject()(
                 }
                 case None => mainArtist
               }
+              artistUpdates.map(_ => spotifyArtists.map(artist => s"spotifyArtistId=${artist.id} (${artist.name})"))
             }
-          }
-        }
-      } map { _ =>
-        Ok
-      }
+        },
+        { case (song, _, _) => song.title }
+      ))
     }
   }
 

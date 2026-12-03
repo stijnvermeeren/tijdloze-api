@@ -2,6 +2,7 @@ package util.spotify
 
 import com.typesafe.config.Config
 import model.api.SpotifyHit
+import play.api.Logger
 import play.api.libs.json.JsArray
 import play.api.libs.ws.{WSAuthScheme, WSClient, WSResponse}
 import play.api.libs.ws.writeableOf_urlEncodedSimpleForm
@@ -11,6 +12,8 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 
 class SpotifyAPI @Inject() (ws: WSClient, config: Config) {
+  private val logger = Logger(getClass)
+
   def getToken(): Future[String] = {
     val clientId = config.getString("tijdloze.spotify.clientId")
     val clientSecret = config.getString("tijdloze.spotify.clientSecret")
@@ -96,7 +99,7 @@ class SpotifyAPI @Inject() (ws: WSClient, config: Config) {
       if (response.status == 429) {
         // pause for 1 second more than requested, just to be on the safe side
         val retryAfter = Integer.parseInt(response.header("Retry-After").get) + 1
-        println(s"Spotify API rate limit reached, waiting for $retryAfter seconds.")
+        logger.warn(s"Spotify API rate limit reached, waiting for $retryAfter seconds.")
         // TODO: don't block the thread
         Thread.sleep(1000 * retryAfter)
 
