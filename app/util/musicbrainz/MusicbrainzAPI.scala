@@ -69,14 +69,11 @@ class MusicbrainzAPI @Inject()(ws: WSClient, config: Config) {
 
           val datedReleaseGroups = for {
             value <- relations.value
-            _ = println(value)
             if (value \ "type").asOpt[String].contains("single from")
             releaseGroupJson <- (value \ "release_group").toOption
             releaseDate <- (releaseGroupJson \ "first-release-date").asOpt[String]
             releaseGroup <- releaseGroupFromJson(releaseGroupJson)
           } yield DatedReleaseGroup(releaseGroup, releaseDate)
-
-          println(datedReleaseGroups)
 
           datedReleaseGroups.minByOption(_.releaseDate).map(_.releaseGroup)
         }

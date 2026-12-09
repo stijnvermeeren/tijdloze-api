@@ -17,11 +17,15 @@ class WikidataCrawler @Inject()(
   crawlHelper: CrawlHelper
 )(implicit ec: ExecutionContext) extends InjectedController {
 
+  private def values(fields: (String, Seq[String])*): Seq[String] =
+    fields.flatMap { case (field, fieldValues) =>
+      fieldValues.filter(_.trim.nonEmpty).map(value => s"$field=$value")
+    }
+
   def crawlArtistDetails(artist: Artist) = {
     artist.wikidataId match {
       case Some(wikidataId) =>
         wikidataAPI.getDetailsById(wikidataId) flatMap { wikidataDetails =>
-          println(wikidataDetails)
           val comment = s"Wikidata (${artist.wikidataId.getOrElse("")})"
 
           wikidataDetails.urlWikiEn.foreach(wikipediaAPI.reload)
@@ -70,10 +74,20 @@ class WikidataCrawler @Inject()(
               comment = comment,
               strategy = AutoIfUnique
             )
-          } yield Thread.sleep(1000)
+          } yield {
+            Thread.sleep(1000)
+            values(
+              "countryId" -> wikidataDetails.countryId,
+              "urlWikiEn" -> wikidataDetails.urlWikiEn,
+              "urlWikiNl" -> wikidataDetails.urlWikiNl,
+              "urlOfficial" -> wikidataDetails.urlOfficial,
+              "urlAllMusic" -> wikidataDetails.allMusicId.map(id => s"https://www.allmusic.com/artist/$id"),
+              "musicbrainzId" -> wikidataDetails.musicbrainzId
+            )
+          }
         }
       case None =>
-        Future.successful(())
+        Future.successful(Seq.empty)
     }
   }
 
@@ -81,7 +95,6 @@ class WikidataCrawler @Inject()(
     album.wikidataId match {
       case Some(wikidataId) =>
         wikidataAPI.getDetailsById(wikidataId) flatMap { wikidataDetails =>
-          println(wikidataDetails)
           val comment = s"Wikidata (${album.wikidataId.getOrElse("")})"
 
           wikidataDetails.urlWikiEn.foreach(wikipediaAPI.reload)
@@ -116,10 +129,18 @@ class WikidataCrawler @Inject()(
               comment = comment,
               strategy = AutoIfUnique
             )
-          } yield Thread.sleep(1000)
+          } yield {
+            Thread.sleep(1000)
+            values(
+              "urlWikiEn" -> wikidataDetails.urlWikiEn,
+              "urlWikiNl" -> wikidataDetails.urlWikiNl,
+              "urlAllMusic" -> wikidataDetails.allMusicAlbumId.map(id => s"https://www.allmusic.com/album/$id"),
+              "musicbrainzId" -> wikidataDetails.musicbrainzReleaseGroupId
+            )
+          }
         }
       case None =>
-        Future.successful(None)
+        Future.successful(Seq.empty)
     }
   }
   
@@ -127,7 +148,6 @@ class WikidataCrawler @Inject()(
     song.wikidataId match {
       case Some(wikidataId) =>
         wikidataAPI.getDetailsById(wikidataId) flatMap { wikidataDetails =>
-          println(wikidataDetails)
           val comment = s"Wikidata (${song.wikidataId.getOrElse("")})"
 
           wikidataDetails.urlWikiEn.foreach(wikipediaAPI.reload)
@@ -155,10 +175,17 @@ class WikidataCrawler @Inject()(
               comment = comment,
               strategy = AutoIfUnique
             )
-          } yield Thread.sleep(1000)
+          } yield {
+            Thread.sleep(1000)
+            values(
+              "urlWikiEn" -> wikidataDetails.urlWikiEn,
+              "urlWikiNl" -> wikidataDetails.urlWikiNl,
+              "youtubeVideoId" -> wikidataDetails.youtubeVideoId
+            )
+          }
         }
       case None =>
-        Future.successful(None)
+        Future.successful(Seq.empty)
     }
   }
 }

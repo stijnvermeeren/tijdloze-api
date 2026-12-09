@@ -41,11 +41,9 @@ class MBDataController @Inject()(
     Action.andThen(authenticateAdmin).async { implicit request =>
       songDAO.getAll().flatMap { songs =>
         FutureUtil.traverseSequentially(songs) { song =>
-          println(song.title)
           for {
             artist <- artistDAO.get(song.artistId)
             album <- albumDAO.get(song.albumId)
-            _ = println(s"${artist.name} - ${song.title}")
             matchingRow <- mbDataDAO.searchArtistTitle(artist.name, song.title)
           } yield {
             matchingRow match {
@@ -76,10 +74,7 @@ class MBDataController @Inject()(
                     comment = s"Musicbrainz export (${artist.name} - ${song.title})",
                     strategy = AutoIfUnique
                   )
-                  println(s"  OK (${album.musicbrainzId}, ${album.title}, ${album.releaseYear} / ${row.releaseYear})")
                 } else {
-                  println(s"  MISMATCH!  Old: ${album.musicbrainzId}, ${album.title}.  New: ${row.releaseYear}, ${row.albumTitle})")
-
                   crawlHelper.processAlbum(
                     album = album,
                     field = AlbumCrawlField.MusicbrainzId,
@@ -89,7 +84,7 @@ class MBDataController @Inject()(
                   )
                 }
               case None =>
-                println("  no match")
+                ()
             }
           }
         }
