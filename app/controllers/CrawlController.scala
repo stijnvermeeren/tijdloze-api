@@ -11,7 +11,7 @@ class CrawlController @Inject()(
   crawlManager: CrawlManager
 ) extends InjectedController {
 
-  def status(id: String) = Action {
+  def status(id: String) = Action.andThen(authenticateAdmin) {
     crawlManager.status(id).map(Ok(_)).getOrElse(NotFound)
   }
 
