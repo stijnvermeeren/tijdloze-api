@@ -77,7 +77,8 @@ class SongController @Inject()(
       _ <- musicbrainzCrawler.crawlSongDetails(song)
       updatedSong <- songDAO.get(song.id)
       _ <- wikidataCrawler.crawlSongDetails(updatedSong)
-      _ <- youtubeCrawler.crawlSongVideo(updatedSong)
+      songWithUpdatedMetadata <- songDAO.get(song.id)
+      _ <- youtubeCrawler.crawlSongVideo(songWithUpdatedMetadata)
     } yield ()
 
     currentList.updateSong(Song.fromDb(song))
