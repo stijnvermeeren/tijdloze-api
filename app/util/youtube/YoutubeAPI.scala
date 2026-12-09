@@ -14,7 +14,7 @@ import java.util.Locale
 import java.util.UUID
 import scala.concurrent.duration._
 import scala.concurrent.{ExecutionContext, Future}
-import scala.util.Try
+import scala.util.{Failure, Success, Try}
 
 final case class YoutubeVideo(id: String, title: String, channelTitle: String, channelVerified: Boolean)
 
@@ -29,7 +29,24 @@ class YoutubeAPI @Inject()(
   private val searchGroupName = "Tijdloze YouTube video crawler"
   private var nextRequestAtNanos = 0L
 
-  private lazy val searchGroupId: Future[String] = loadOrCreateSearchGroup()
+  private var cachedSearchGroupId: Option[Future[String]] = None
+
+  private def searchGroupId: Future[String] = synchronized {
+    cachedSearchGroupId match {
+      case Some(future) => future
+      case None =>
+        val future = loadOrCreateSearchGroup()
+        cachedSearchGroupId = Some(future)
+        future.onComplete {
+          case Failure(_) =>
+            synchronized {
+              if (cachedSearchGroupId.contains(future)) cachedSearchGroupId = None
+            }
+          case Success(_) => ()
+        }
+        future
+    }
+  }
 
   def isConfigured: Boolean = apiKey.nonEmpty
 
