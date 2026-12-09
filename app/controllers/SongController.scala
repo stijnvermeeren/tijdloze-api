@@ -10,6 +10,7 @@ import util.currentlist.CurrentListUtil
 import util.musicbrainz.MusicbrainzCrawler
 import util.wikidata.WikidataCrawler
 import util.wikipedia.WikipediaAPI
+import util.youtube.YoutubeCrawler
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -21,7 +22,8 @@ class SongController @Inject()(
   currentList: CurrentListUtil,
   wikipediaAPI: WikipediaAPI,
   musicbrainzCrawler: MusicbrainzCrawler,
-  wikidataCrawler: WikidataCrawler
+  wikidataCrawler: WikidataCrawler,
+  youtubeCrawler: YoutubeCrawler
 )(implicit ec: ExecutionContext) extends InjectedController {
 
   def get(songId: SongId) = {
@@ -75,6 +77,7 @@ class SongController @Inject()(
       _ <- musicbrainzCrawler.crawlSongDetails(song)
       updatedSong <- songDAO.get(song.id)
       _ <- wikidataCrawler.crawlSongDetails(updatedSong)
+      _ <- youtubeCrawler.crawlSongVideo(updatedSong)
     } yield ()
 
     currentList.updateSong(Song.fromDb(song))
