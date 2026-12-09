@@ -107,9 +107,11 @@ class CrawlManager @Inject()(actorSystem: ActorSystem)(implicit ec: ExecutionCon
       logCrawl(id, s"Found ${allItems.size} items")
       processItems(id, allItems, action, describe)
     }.map { _ =>
-      val status = if (isCancellationRequested(id)) "cancelled" else "completed"
-      logCrawl(id, s"${status.capitalize} $crawlType crawl")
-      finishCrawl(id, lockKey, status)
+      synchronized {
+        val status = if (isCancellationRequested(id)) "cancelled" else "completed"
+        logCrawl(id, s"${status.capitalize} $crawlType crawl")
+        finishCrawl(id, lockKey, status)
+      }
     }.recover {
       case NonFatal(error) =>
         val message = Option(error.getMessage).getOrElse(error.toString)
