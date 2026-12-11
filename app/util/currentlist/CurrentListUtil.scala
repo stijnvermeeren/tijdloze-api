@@ -9,6 +9,7 @@ import play.api.Logger
 import play.api.libs.json._
 
 import jakarta.inject.{Inject, Singleton}
+import java.util.concurrent.atomic.AtomicReference
 import scala.concurrent.ExecutionContext.Implicits.global
 
 @Singleton
@@ -18,20 +19,46 @@ class CurrentListUtil @Inject()(
 )(implicit mat: Materializer) {
   val logger = Logger(getClass)
 
-  private val currentListSource = Source.queue[JsValue](bufferSize = 10)
+  // Every message gets a sequence number, so that a new connection can tell which messages it already got as "last
+  // message" and which ones the hub replays to it.
+  private val (queue, source) = Source.queue[(Long, JsValue)](bufferSize = 10)
+    .toMat(BroadcastHub.sink[(Long, JsValue)])(Keep.both).run()
 
-  private val (currentListQueue, source) = currentListSource.toMat(BroadcastHub.sink[JsValue])(Keep.both).run()
+  // A new BroadcastHub subscriber starts from the position of the slowest subscriber, so with many (slow) connections
+  // it can be handed a growing backlog of old messages. Therefore, new connections ignore anything the hub replays,
+  // and instead get only the last message (kept here), followed by the live messages.
+  private val lastMessage = new AtomicReference[Option[(Long, JsValue)]](None)
 
-  // Buffersize of 4 allows for creating new artist, album, song + adding entry at the same time, without immediately
-  // dropping any of those messages.
-  private val bufferedSource = source.buffer(4, OverflowStrategy.dropHead)
+  // Permanent subscriber, so that messages never pile up in the hub while nobody is connected.
+  source.runWith(Sink.ignore)
 
-  def currentListFlow() = Flow[JsValue]
-    .via(Flow.fromSinkAndSource(
-      Sink.ignore,
-      bufferedSource
-    ))
-    .log("currentListFlow")
+  private object currentListQueue {
+    def offer(message: JsValue): Unit = {
+      val numbered = lastMessage.updateAndGet(previous => Some((previous.fold(0L)(_._1) + 1, message)))
+      numbered.foreach(queue.offer)
+    }
+  }
+
+  def currentListFlow() = {
+    val (lastSeq, last) = lastMessage.get match {
+      case Some((sequenceNr, message)) => (sequenceNr, List(message))
+      case None => (0L, Nil)
+    }
+
+    // Buffersize of 4 allows for creating new artist, album, song + adding entry at the same time, without
+    // immediately dropping any of those messages.
+    val liveSource = source
+      .filter { case (sequenceNr, _) => sequenceNr > lastSeq }
+      .map { case (_, message) => message }
+      .buffer(4, OverflowStrategy.dropHead)
+
+    Flow[JsValue]
+      .via(Flow.fromSinkAndSource(
+        Sink.ignore,
+        Source(last).concat(liveSource)
+      ))
+      .log("currentListFlow")
+  }
 
 
   def updateSong(song: Song): Unit = {
