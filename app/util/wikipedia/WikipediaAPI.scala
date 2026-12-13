@@ -36,8 +36,8 @@ class WikipediaAPI @Inject()(
         request(language, java.net.URLDecoder.decode(title, "UTF-8")).get().map { response =>
           val items = (response.json \ "query" \ "pages").as[JsObject]
           items.values.headOption.map(_.as[JsObject]) flatMap { value =>
-            (value \ "extract").toOption map { extract =>
-              extract.as[JsString].value
+            (value \ "extract").toOption flatMap { extract =>
+              Option(extract.as[JsString].value).filter(_.nonEmpty)
             }
           }
         }
