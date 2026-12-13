@@ -23,7 +23,7 @@ class CommentController @Inject()(
         Future.successful(BadRequest(JsError.toJson(errors)))
       },
       commentSave => {
-        if (request.user.displayName.forall(_.trim.isEmpty)) {
+        if (request.user.displayName.isEmpty) {
           Future.successful(BadRequest("Set a display name before posting comments or sending chat messages."))
         } else {
           commentDAO.create(request.user.id, commentSave.message, commentSave.parentId) map { _ =>
