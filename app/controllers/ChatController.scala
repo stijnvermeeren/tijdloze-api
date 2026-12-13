@@ -18,8 +18,12 @@ class ChatController @Inject()(
 )(implicit mat: Materializer, ec: ExecutionContext) extends InjectedController {
 
   def ticket() = Action.andThen(authenticate).async { implicit request =>
-    chatTicketDAO.create(request.user.id) map { ticket =>
-      Ok(Json.toJson(ChatTicket(ticket)))
+    if (request.user.displayName.isEmpty) {
+      Future.successful(BadRequest("Set a display name before posting comments or sending chat messages."))
+    } else {
+      chatTicketDAO.create(request.user.id) map { ticket =>
+        Ok(Json.toJson(ChatTicket(ticket)))
+      }
     }
   }
 
