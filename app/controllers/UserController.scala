@@ -62,7 +62,7 @@ class UserController @Inject()(
       },
       displayNameForm => {
         val displayName = displayNameForm.displayName
-        if (displayName.nonEmpty) {
+        if (displayName.trim.nonEmpty) {
           userDAO.setDisplayName(request.user.id, displayNameForm.displayName) flatMap { _ =>
             logUserDisplayNameDAO.save(request.user.id, displayNameForm.displayName) flatMap { _ =>
               userDAO.get(request.user.id) map {
@@ -74,7 +74,7 @@ class UserController @Inject()(
             }
           }
         } else {
-          Future.successful(BadRequest("Display name must be non-empty."))
+          Future.successful(BadRequest("Display name must not be empty or whitespace."))
         }
       }
     )
