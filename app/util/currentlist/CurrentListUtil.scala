@@ -28,34 +28,44 @@ class CurrentListUtil @Inject()(
   // it can be handed a growing backlog of old messages. Therefore, new connections ignore anything the hub replays,
   // and instead get only the last message (kept here), followed by the live messages.
   private val lastMessage = new AtomicReference[Option[(Long, JsValue)]](None)
+  private val publicationLock = new AnyRef
 
   // Permanent subscriber, so that messages never pile up in the hub while nobody is connected.
   source.runWith(Sink.ignore)
 
   private object currentListQueue {
-    def offer(message: JsValue): Unit = {
+    def offer(message: JsValue): Unit = publicationLock.synchronized {
       val numbered = lastMessage.updateAndGet(previous => Some((previous.fold(0L)(_._1) + 1, message)))
       numbered.foreach(queue.offer)
     }
   }
 
   def currentListFlow() = {
-    val (lastSeq, last) = lastMessage.get match {
-      case Some((sequenceNr, message)) => (sequenceNr, List(message))
-      case None => (0L, Nil)
-    }
+    val messageSource = Source.lazySource { () =>
+      val (lastSeq, last, subscribedSource) = publicationLock.synchronized {
+        val (_, subscribedSource) = source
+          // Buffersize of 4 allows for creating new artist, album, song + adding entry at the same time, without
+          // immediately dropping any of those messages.
+          .buffer(4, OverflowStrategy.dropHead)
+          .preMaterialize()
+        val (lastSeq, last) = lastMessage.get match {
+          case Some((sequenceNr, message)) => (sequenceNr, List(message))
+          case None => (0L, Nil)
+        }
+        (lastSeq, last, subscribedSource)
+      }
 
-    // Buffersize of 4 allows for creating new artist, album, song + adding entry at the same time, without
-    // immediately dropping any of those messages.
-    val liveSource = source
-      .filter { case (sequenceNr, _) => sequenceNr > lastSeq }
-      .map { case (_, message) => message }
-      .buffer(4, OverflowStrategy.dropHead)
+      Source(last).concat(
+        subscribedSource
+          .filter { case (sequenceNr, _) => sequenceNr > lastSeq }
+          .map { case (_, message) => message }
+      )
+    }
 
     Flow[JsValue]
       .via(Flow.fromSinkAndSource(
         Sink.ignore,
-        Source(last).concat(liveSource)
+        messageSource
       ))
       .log("currentListFlow")
   }
