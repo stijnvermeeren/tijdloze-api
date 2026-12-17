@@ -47,6 +47,11 @@ Some admin endpoints call the Spotify API. In order for these endpoints to work,
 ### Starting the API in development mode
 `sbt run`
 
+### Current-list updates
+New `/ws/current-list` connections receive up to the four most recent updates, followed by live updates. The publisher retains at most ten updates across all connections; slow clients can miss older updates.
+
+Chat connections receive up to the last ten messages, followed by live messages. If a chat client falls behind the retained history, its connection is closed; reconnecting replays the latest ten messages but cannot recover older missed messages.
+
 ## Building and deploying
 
 `sbt dist` produces a zip file in `target/universal`. To run the application, unzip this package and execute `bash bin/de-tijdloze-website-api`.
