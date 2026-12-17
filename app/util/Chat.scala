@@ -1,7 +1,7 @@
 package util
 
 import org.apache.pekko.stream.Materializer
-import org.apache.pekko.stream.scaladsl.{BroadcastHub, Flow, Keep, MergeHub, Sink, Source, Merge}
+import org.apache.pekko.stream.scaladsl.{Flow, Sink, Source}
 import jakarta.inject.{Inject, Singleton}
 import model.api.{ChatMessage, ChatSave, PublicUserInfo}
 import model.db.dao.{ChatMessageDAO, ChatOnlineDAO, UserDAO}
@@ -11,6 +11,7 @@ import play.api.libs.json._
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 import scala.concurrent.duration._
+import scala.util.control.NonFatal
 
 @Singleton
 class Chat @Inject() (
@@ -21,6 +22,9 @@ class Chat @Inject() (
   val logger = Logger(getClass)
   val lastMessagesSize: Int = 10
 
+  private val chatPublisher = new BoundedPublisher[ChatMessage](initialHistory = lastMessagesSize, disconnectSlow = true)
+  private val onlinePublisher = new BoundedPublisher[JsValue](initialHistory = 0, disconnectSlow = false, capacity = 1)
+
   def post(userId: String, message: String): Future[ChatMessage] = {
     saveOnlineStatus(userId)
 
@@ -28,7 +32,9 @@ class Chat @Inject() (
       case Some(user) if !user.isBlocked =>
         chatMessageDAO.save(userId, message) map { dbChatMessage =>
           // TODO: how to properly deal with nullable displayName in DB?
-          ChatMessage.fromDb(dbChatMessage, user.displayName.getOrElse(""))
+          val chatMessage = ChatMessage.fromDb(dbChatMessage, user.displayName.getOrElse(""))
+          chatPublisher.offer(chatMessage)
+          chatMessage
         }
       case Some(user) if user.isBlocked =>
         Future.failed(new Exception("User is blocked"))
@@ -53,103 +59,53 @@ class Chat @Inject() (
     }
   }
 
-  // chat room many clients -> merge hub -> broadcasthub -> many clients
-  private val (chatSink, chatSource) = {
-    // Don't log MergeHub$ProducerFailed as error if the client disconnects.
-    // recoverWithRetries -1 is essentially "recoverWith"
-    val source = MergeHub.source[ChatMessage]
-      .log("source")
-      .recoverWithRetries(-1, { case _: Exception => Source.empty })
-
-    val sink = BroadcastHub.sink[ChatMessage]
-    source.toMat(sink)(Keep.both).run()
-  }
-
-  // source for online list
-  private val (onlineQueue, onlineSource) = {
-    val onlineTicksSource = Source.tick(
-      initialDelay = 15.seconds,
-      interval = 15.seconds,
-      tick = ()
-    )
-
-    val onlineActorSource = Source.queue[Unit](bufferSize = 10)
-
-    val mergedSource = Source.combineMat(onlineTicksSource, onlineActorSource)(Merge(_)) {
-      case (_, actorRef) => actorRef
-    }
-
-    val sourceForOnlineList = mergedSource.mapAsync(1) { _ =>
-      loadOnlineList()
-    }
-
-    // allow individual users to connect dynamically / avoid re-materializing this stream for every user
-    sourceForOnlineList.toMat(BroadcastHub.sink)(Keep.both).run()
-  }
-
-  private val lastMessagesSource: Source[Seq[ChatMessage], ?] = {
-    chatSource
-      .scan(Seq.empty[ChatMessage]){
-        case (previous, newMessage) => previous.takeRight(lastMessagesSize - 1) :+ newMessage
+  Source.tick(15.seconds, 15.seconds, ())
+    .mapAsync(1) { _ =>
+      loadOnlineList().map(Some(_)).recover {
+        case NonFatal(e) =>
+          logger.error("Error while loading the chat online list.", e)
+          None
       }
-      .expand(Iterator.continually(_))
-      // Ensure the lastMessageSource does not backpressure the chat stream.
-      // Need to throttle this to avoid draining the CPU.
-      // This is a hack and won't work well if we have a bigger throughput.
-      .throttle(elements = 1000, per = 1.second)
-      .toMat(BroadcastHub.sink)(Keep.right).run() // allow individual users to connect dynamically
-  }
-
-  // Keep draining the lastMessagesSource so that it never backpressures.
-  lastMessagesSource.runWith(Sink.ignore)
+    }
+    .collect { case Some(users) => users }
+    .runWith(Sink.foreach(onlinePublisher.offer))
 
   def chatFlow(userId: String): Flow[JsValue, JsValue, ?] = {
     val userSink = Flow[JsValue]
-      .mapAsync(2){ body =>
+      .mapAsync(1){ body =>
         Json.fromJson[ChatSave](body).fold(
           errors => {
-            Future.failed(throw new Exception("Invalid message"))
+            Future.failed(new IllegalArgumentException(s"Invalid chat message: $errors"))
           },
           chatSave => {
             post(userId, chatSave.message)
           }
         )
       }
-      .to(chatSink)
+      .to(Sink.ignore)
 
-    val userOnlineSource: Source[JsValue, ?] = onlineSource.mapAsync(1) { message =>
-      saveOnlineStatus(userId) map { _ =>
-        message
-      }
-    }
-
-    val chatJsonSource: Source[JsValue, ?] = chatSource.map(Json.toJson[ChatMessage])
-    val userSource: Source[JsValue, ?] = chatJsonSource merge userOnlineSource
-
-    val userLastMessagesJsonSource = lastMessagesSource
-      .take(1)
-      .mapConcat(_.toList)
-      .map(Json.toJson[ChatMessage])
-
-    // initialisation
     val initSource = Source
       .single(())
       .mapAsync(1) { _ =>
         saveOnlineStatus(userId) flatMap { _ =>
-          // Immediately send new online list to all other chat users
-          val unit = () // avoid compiler warning
-          onlineQueue.offer(unit)
-
-          // Ensure the current user has the up-to-date online list as well, even if he misses the previous message.
-          loadOnlineList()
+          loadOnlineList() map { users =>
+            onlinePublisher.offer(users)
+            users
+          }
         }
-
       }
 
+    val userSource = Source.lazySource { () =>
+      val userOnlineSource = onlinePublisher.source.mapAsync(1) { message =>
+        saveOnlineStatus(userId) map (_ => message)
+      }
+      chatPublisher.source.map(Json.toJson[ChatMessage]) merge userOnlineSource
+    }
+
     Flow[JsValue]
-      .via(Flow.fromSinkAndSource(
+      .via(Flow.fromSinkAndSourceCoupled(
         userSink,
-        initSource.concat(userLastMessagesJsonSource).concat(userSource)
+        initSource.concat(userSource)
       ))
       .log("chatFlow")
   }
