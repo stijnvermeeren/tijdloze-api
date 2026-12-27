@@ -65,9 +65,10 @@ Deploy from `infrastructure/covers`:
 ```sh
 npm ci
 npm run build
-npx pulumi stack init dev
-npx pulumi config set aws:region eu-central-1
-npx pulumi up
+# Install the Pulumi CLI separately before running these commands.
+pulumi stack init dev
+pulumi config set aws:region eu-central-1
+pulumi up
 ```
 
 Use the stack output `coverServiceUrl` as the frontend's `coverBaseUrl` (the value should be the Function URL without a trailing slash). Set the same URL as `COVER_SERVICE_URL` for the Scala API, or configure `tijdloze.covers.serviceUrl` directly. The API's cover crawl calls this service, so covers are loaded into S3 on first use; subsequent requests are served from S3.
