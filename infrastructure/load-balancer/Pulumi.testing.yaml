@@ -1,0 +1,5 @@
+config:
+  aws:region: eu-central-1
+  tijdloze-load-balancer:primaryOriginDomain: tijdloze.rocks
+  tijdloze-load-balancer:fallbackOriginDomain: master.d1kcllidz2awd4.amplifyapp.com
+  tijdloze-load-balancer:primaryHealthCheckPath: /
