@@ -8,6 +8,8 @@ import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda
 
 const s3 = new S3Client({});
 const releaseGroupPath = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jpg$/i;
+const COVER_REFRESH_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+const COVER_CACHE_CONTROL = "public, max-age=3600, must-revalidate";
 
 function response(
   statusCode: number,
@@ -23,7 +25,7 @@ function imageResponse(body: Uint8Array, contentType: string): LambdaFunctionURL
     200,
     {
       "content-type": contentType,
-      "cache-control": "public, max-age=31536000, immutable",
+      "cache-control": COVER_CACHE_CONTROL,
     },
     Buffer.from(body).toString("base64"),
     true,
@@ -77,10 +79,13 @@ export async function handler(event: LambdaFunctionURLEvent): Promise<LambdaFunc
     if (!storedCover.Body) {
       throw new Error(`S3 returned an empty body for cached cover ${key}`);
     }
-    return imageResponse(
-      await storedCover.Body.transformToByteArray(),
-      storedCover.ContentType ?? "image/jpeg",
-    );
+    const cachedImage = await storedCover.Body.transformToByteArray();
+    const age = storedCover.LastModified
+      ? Date.now() - storedCover.LastModified.getTime()
+      : Number.POSITIVE_INFINITY;
+    if (age >= 0 && age < COVER_REFRESH_INTERVAL_MS) {
+      return imageResponse(cachedImage, storedCover.ContentType ?? "image/jpeg");
+    }
   } catch (error) {
     if (!(error instanceof NoSuchKey)) {
       throw error;
@@ -112,7 +117,7 @@ export async function handler(event: LambdaFunctionURLEvent): Promise<LambdaFunc
     Key: key,
     Body: image,
     ContentType: contentType,
-    CacheControl: "public, max-age=31536000, immutable",
+    CacheControl: COVER_CACHE_CONTROL,
   }));
   return imageResponse(image, contentType);
 }
