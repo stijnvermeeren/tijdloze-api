@@ -1,0 +1,99 @@
+import {
+  GetObjectCommand,
+  NoSuchKey,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda";
+
+const s3 = new S3Client({});
+const releaseGroupPath = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jpg$/i;
+
+function response(
+  statusCode: number,
+  headers: Record<string, string>,
+  body = "",
+  isBase64Encoded = false,
+): LambdaFunctionURLResult {
+  return { statusCode, headers, body, isBase64Encoded };
+}
+
+function imageResponse(body: Uint8Array, contentType: string): LambdaFunctionURLResult {
+  return response(
+    200,
+    {
+      "content-type": contentType,
+      "cache-control": "public, max-age=31536000, immutable",
+    },
+    Buffer.from(body).toString("base64"),
+    true,
+  );
+}
+
+export async function handler(event: LambdaFunctionURLEvent): Promise<LambdaFunctionURLResult> {
+  if (event.requestContext.http.method !== "GET") {
+    return response(405, { allow: "GET", "cache-control": "no-store" });
+  }
+
+  const match = releaseGroupPath.exec(event.rawPath);
+  if (!match) {
+    return response(400, { "cache-control": "no-store" }, "Expected /<release-group-id>.jpg");
+  }
+
+  const bucket = process.env.COVER_BUCKET;
+  if (!bucket) {
+    throw new Error("COVER_BUCKET environment variable is not configured");
+  }
+
+  const releaseGroupId = match[1].toLowerCase();
+  const key = `${releaseGroupId}.jpg`;
+
+  try {
+    const storedCover = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (!storedCover.Body) {
+      throw new Error(`S3 returned an empty body for cached cover ${key}`);
+    }
+    return imageResponse(
+      await storedCover.Body.transformToByteArray(),
+      storedCover.ContentType ?? "image/jpeg",
+    );
+  } catch (error) {
+    if (!(error instanceof NoSuchKey)) {
+      throw error;
+    }
+  }
+
+  const source = await fetch(
+    `https://coverartarchive.org/release-group/${releaseGroupId}/front-250`,
+    {
+      headers: {
+        "User-Agent": "tijdloze.rocks cover service (https://tijdloze.rocks)",
+        Accept: "image/*",
+      },
+    },
+  );
+
+  if (source.status === 404) {
+    return response(404, { "cache-control": "no-store" });
+  }
+  if (!source.ok) {
+    console.error(`Cover Art Archive returned HTTP ${source.status} for ${releaseGroupId}`);
+    return response(502, { "cache-control": "no-store" }, "Cover source unavailable");
+  }
+
+  const contentType = source.headers.get("content-type")?.split(";")[0] ?? "";
+  if (!contentType.startsWith("image/")) {
+    console.error(`Cover Art Archive returned non-image content for ${releaseGroupId}`);
+    return response(502, { "cache-control": "no-store" }, "Cover source returned invalid content");
+  }
+
+  const image = new Uint8Array(await source.arrayBuffer());
+  await s3.send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: key,
+    Body: image,
+    ContentType: contentType,
+    CacheControl: "public, max-age=31536000, immutable",
+  }));
+  return imageResponse(image, contentType);
+}

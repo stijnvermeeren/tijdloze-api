@@ -1,31 +1,25 @@
 package util.coverartarchive
 
 import com.typesafe.config.Config
-import play.api.libs.ws.{WSClient, WSRequest}
+import play.api.libs.ws.WSClient
 
 import jakarta.inject.Inject
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import java.nio.file.{Files, Path}
 
 class CoverArtArchiveAPI @Inject()(ws: WSClient, config: Config) {
-  private def sendRequest(musicbrainzId: String): WSRequest = {
-    ws
-      .url(s"https://coverartarchive.org/release-group/$musicbrainzId/front-250")
-      .addHttpHeaders(
-        "User-Agent" -> s"tijdloze.rocks crawler (https://tijdloze.rocks)",
-        "Accept" -> "application/json"
-      )
-  }
-
   def searchAlbum(musicbrainzId: String): Future[Option[String]] = {
-    sendRequest(musicbrainzId).get().map { response =>
-      if (response.status == 200) {
-        val path = Path.of(config.getString("tijdloze.covers.path"), s"$musicbrainzId.jpg")
-        Files.write(path, response.bodyAsBytes.toArray)
-        Some(musicbrainzId)
-      } else {
-        None
+    val baseUrl = config.getString("tijdloze.covers.serviceUrl").stripSuffix("/")
+    if (baseUrl.isEmpty) {
+      Future.failed(new IllegalStateException("tijdloze.covers.serviceUrl must be configured"))
+    } else {
+      ws.url(s"$baseUrl/$musicbrainzId.jpg").get().flatMap { response =>
+        response.status match {
+          case 200 => Future.successful(Some(musicbrainzId))
+          case 404 => Future.successful(None)
+          case status =>
+            Future.failed(new RuntimeException(s"Cover service returned HTTP $status for $musicbrainzId"))
+        }
       }
     }
   }
