@@ -64,6 +64,7 @@ const coverFunction = new aws.lambda.Function("coverService", {
   code: new pulumi.asset.FileArchive("./dist/lambda"),
   timeout: 20,
   memorySize: 256,
+  reservedConcurrentExecutions: 10,
   environment: {
     variables: {
       COVER_BUCKET: coversBucket.bucket,
@@ -71,23 +72,43 @@ const coverFunction = new aws.lambda.Function("coverService", {
   },
 });
 
-const coverFunctionUrl = new aws.lambda.FunctionUrl("coverServiceUrl", {
-  functionName: coverFunction.name,
-  authorizationType: "NONE",
+const coverApi = new aws.apigatewayv2.Api("coverApi", {
+  name: "tijdloze-cover-service",
+  protocolType: "HTTP",
 });
 
-new aws.lambda.Permission("publicCoverServiceUrl", {
-  action: "lambda:InvokeFunctionUrl",
-  function: coverFunction.name,
-  principal: "*",
-  functionUrlAuthType: "NONE",
+const coverIntegration = new aws.apigatewayv2.Integration("coverIntegration", {
+  apiId: coverApi.id,
+  integrationType: "AWS_PROXY",
+  integrationUri: coverFunction.arn,
+  integrationMethod: "POST",
+  payloadFormatVersion: "2.0",
+  timeoutMilliseconds: 20000,
 });
 
-new aws.lambda.Permission("publicCoverServiceInvoke", {
+const coverRoute = new aws.apigatewayv2.Route("coverRoute", {
+  apiId: coverApi.id,
+  routeKey: "GET /{proxy+}",
+  target: pulumi.interpolate`integrations/${coverIntegration.id}`,
+});
+
+new aws.lambda.Permission("apiGatewayInvokeCover", {
   action: "lambda:InvokeFunction",
   function: coverFunction.name,
-  principal: "*",
-  invokedViaFunctionUrl: true,
+  principal: "apigateway.amazonaws.com",
+  sourceArn: pulumi.interpolate`${coverApi.executionArn}/*/GET/*`,
 });
 
-export const coverServiceUrl = coverFunctionUrl.functionUrl;
+new aws.apigatewayv2.Stage("coverStage", {
+  apiId: coverApi.id,
+  name: "$default",
+  autoDeploy: true,
+  defaultRouteSettings: {
+    throttlingBurstLimit: 1000,
+    throttlingRateLimit: 1000,
+  },
+}, {
+  dependsOn: [coverRoute],
+});
+
+export const coverServiceUrl = coverApi.apiEndpoint;
