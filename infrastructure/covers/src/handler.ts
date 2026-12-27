@@ -12,7 +12,7 @@ import type {
 const s3 = new S3Client({});
 const releaseGroupPath = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jpg$/i;
 const COVER_REFRESH_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
-const COVER_CACHE_CONTROL = "public, max-age=3600, must-revalidate";
+const COVER_CACHE_CONTROL = "public, max-age=8640000, must-revalidate";
 
 type CoverResponse = {
   status: number;
