@@ -64,7 +64,7 @@ const coverFunction = new aws.lambda.Function("coverService", {
   code: new pulumi.asset.FileArchive("./dist/lambda"),
   timeout: 20,
   memorySize: 256,
-  reservedConcurrentExecutions: 10,
+  reservedConcurrentExecutions: 20,
   environment: {
     variables: {
       COVER_BUCKET: coversBucket.bucket,

@@ -20,6 +20,11 @@ type CoverResponse = {
   image?: Uint8Array;
 };
 
+type CachedCover = {
+  image: Uint8Array;
+  contentType: string;
+};
+
 function response(
   statusCode: number,
   headers: Record<string, string>,
@@ -41,6 +46,26 @@ function imageResponse(body: Uint8Array, contentType: string): APIGatewayProxySt
   );
 }
 
+function staleCoverResponse(
+  cachedCover: CachedCover | undefined,
+  releaseGroupId: string,
+): APIGatewayProxyStructuredResultV2 | undefined {
+  if (!cachedCover) {
+    return undefined;
+  }
+
+  console.warn(`Serving stale cached cover for ${releaseGroupId} after refresh failure`);
+  return imageResponse(cachedCover.image, cachedCover.contentType);
+}
+
+function unavailableSourceResponse(
+  cachedCover: CachedCover | undefined,
+  releaseGroupId: string,
+): APIGatewayProxyStructuredResultV2 {
+  return staleCoverResponse(cachedCover, releaseGroupId)
+    ?? response(502, { "cache-control": "no-store" }, "Cover source unavailable");
+}
+
 async function fetchCover(releaseGroupId: string): Promise<CoverResponse | undefined> {
   const url = `https://coverartarchive.org/release-group/${releaseGroupId}/front-250`;
   const headers = {
@@ -56,7 +81,11 @@ async function fetchCover(releaseGroupId: string): Promise<CoverResponse | undef
       });
       const contentType = source.headers.get("content-type")?.split(";")[0] ?? null;
       if (source.status < 200 || source.status >= 300) {
-        await source.body?.cancel();
+        try {
+          await source.body?.cancel();
+        } catch (error) {
+          console.error(`Could not discard Cover Art Archive response body for ${releaseGroupId}`, error);
+        }
         return { status: source.status, contentType };
       }
 
@@ -90,6 +119,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
 
   const releaseGroupId = match[1].toLowerCase();
   const key = `${releaseGroupId}.jpg`;
+  let cachedCover: CachedCover | undefined;
 
   try {
     const storedCover = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -97,11 +127,15 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
       throw new Error(`S3 returned an empty body for cached cover ${key}`);
     }
     const cachedImage = await storedCover.Body.transformToByteArray();
+    cachedCover = {
+      image: cachedImage,
+      contentType: storedCover.ContentType ?? "image/jpeg",
+    };
     const age = storedCover.LastModified
       ? Date.now() - storedCover.LastModified.getTime()
       : Number.POSITIVE_INFINITY;
     if (age >= 0 && age < COVER_REFRESH_INTERVAL_MS) {
-      return imageResponse(cachedImage, storedCover.ContentType ?? "image/jpeg");
+      return imageResponse(cachedCover.image, cachedCover.contentType);
     }
   } catch (error) {
     if (!(error instanceof NoSuchKey)) {
@@ -111,7 +145,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
 
   const source = await fetchCover(releaseGroupId);
   if (!source) {
-    return response(502, { "cache-control": "no-store" }, "Cover source unavailable");
+    return unavailableSourceResponse(cachedCover, releaseGroupId);
   }
 
   if (source.status === 404) {
@@ -119,17 +153,23 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   }
   if (source.status < 200 || source.status >= 300) {
     console.error(`Cover Art Archive returned HTTP ${source.status} for ${releaseGroupId}`);
+    if (source.status === 408 || source.status === 425 || source.status === 429 || source.status >= 500) {
+      return unavailableSourceResponse(cachedCover, releaseGroupId);
+    }
     return response(502, { "cache-control": "no-store" }, "Cover source unavailable");
   }
 
   if (!source.contentType?.startsWith("image/")) {
     console.error(`Cover Art Archive returned non-image content for ${releaseGroupId}`);
-    return response(502, { "cache-control": "no-store" }, "Cover source returned invalid content");
+    return staleCoverResponse(cachedCover, releaseGroupId)
+      ?? response(502, { "cache-control": "no-store" }, "Cover source returned invalid content");
   }
 
   const image = source.image;
   if (!image) {
-    throw new Error(`Cover Art Archive returned no image body for ${releaseGroupId}`);
+    console.error(`Cover Art Archive returned no image body for ${releaseGroupId}`);
+    return staleCoverResponse(cachedCover, releaseGroupId)
+      ?? response(502, { "cache-control": "no-store" }, "Cover source returned invalid content");
   }
 
   await s3.send(new PutObjectCommand({
