@@ -30,6 +30,30 @@ function imageResponse(body: Uint8Array, contentType: string): LambdaFunctionURL
   );
 }
 
+async function fetchCover(releaseGroupId: string): Promise<Response | undefined> {
+  const url = `https://coverartarchive.org/release-group/${releaseGroupId}/front-250`;
+  const headers = {
+    "User-Agent": "tijdloze.rocks cover service (https://tijdloze.rocks)",
+    Accept: "image/*",
+  };
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      return await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      });
+    } catch (error) {
+      console.error(`Cover Art Archive fetch attempt ${attempt} failed for ${releaseGroupId}`, error);
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  }
+
+  return undefined;
+}
+
 export async function handler(event: LambdaFunctionURLEvent): Promise<LambdaFunctionURLResult> {
   if (event.requestContext.http.method !== "GET") {
     return response(405, { allow: "GET", "cache-control": "no-store" });
@@ -63,15 +87,10 @@ export async function handler(event: LambdaFunctionURLEvent): Promise<LambdaFunc
     }
   }
 
-  const source = await fetch(
-    `https://coverartarchive.org/release-group/${releaseGroupId}/front-250`,
-    {
-      headers: {
-        "User-Agent": "tijdloze.rocks cover service (https://tijdloze.rocks)",
-        Accept: "image/*",
-      },
-    },
-  );
+  const source = await fetchCover(releaseGroupId);
+  if (!source) {
+    return response(502, { "cache-control": "no-store" }, "Cover source unavailable");
+  }
 
   if (source.status === 404) {
     return response(404, { "cache-control": "no-store" });
