@@ -64,7 +64,6 @@ const coverFunction = new aws.lambda.Function("coverService", {
   code: new pulumi.asset.FileArchive("./dist/lambda"),
   timeout: 20,
   memorySize: 256,
-  reservedConcurrentExecutions: 20,
   environment: {
     variables: {
       COVER_BUCKET: coversBucket.bucket,
@@ -105,7 +104,7 @@ new aws.apigatewayv2.Stage("coverStage", {
   autoDeploy: true,
   defaultRouteSettings: {
     throttlingBurstLimit: 1000,
-    throttlingRateLimit: 1000,
+    throttlingRateLimit: 5000,
   },
 }, {
   dependsOn: [coverRoute],
