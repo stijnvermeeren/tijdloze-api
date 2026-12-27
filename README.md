@@ -56,6 +56,23 @@ Chat connections receive up to the last ten messages, followed by live messages.
 
 `sbt dist` produces a zip file in `target/universal`. To run the application, unzip this package and execute `bash bin/de-tijdloze-website-api`.
 
+## Album covers on AWS
+
+The cover service is deployed independently from the Scala API using Pulumi and TypeScript. It exposes a public API Gateway HTTP API with the path `/<musicbrainz-release-group-id>.jpg`, throttled at 1,000 requests per second with a burst limit of 1,000. The Lambda is reserved at 10 concurrent executions and can only be invoked through API Gateway. It checks a private S3 bucket first; on a cache miss it loads the 250px front cover from Cover Art Archive, stores it in S3, and returns it. A missing Cover Art Archive cover returns HTTP 404.
+
+Deploy from `infrastructure/covers`:
+
+```sh
+npm ci
+npm run build
+# Install the Pulumi CLI separately before running these commands.
+pulumi stack init dev
+pulumi config set aws:region eu-central-1
+pulumi up
+```
+
+Use the stack output `coverServiceUrl` as the frontend's `coverBaseUrl` (the value should be the API Gateway URL without a trailing slash). Set the same URL as `COVER_SERVICE_URL` for the Scala API, or configure `tijdloze.covers.serviceUrl` directly. The API's cover crawl calls this service, so covers are loaded into S3 on first use; subsequent requests are served from S3.
+
 ## Generating the open data exports
 
 The script `export/export.sh` produces files `tijdloze-data.sql`, `tijdloze-schema-data.sql` and `tijdloze.tsv`, that contain the open data exports that are also published on tijdloze.rocks. The script must be provided with the required Postgres connection parameters, e.g. `sh ./export.sh -U tijdloze_exporter -d tijdloze -h 127.0.0.1`.
