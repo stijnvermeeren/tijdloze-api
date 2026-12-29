@@ -3,7 +3,7 @@ package controllers
 import model.{AlbumId, ArtistId, SongId}
 import model.api.{Album, Artist, CoreAlbum, CoreArtist, CoreData, CoreDataId, CoreList, CoreSong, Song, Text}
 import model.db.ListEntry
-import model.db.dao.{AlbumDAO, ArtistDAO, ListEntryDAO, ListExitDAO, SongDAO, TextDAO, YearDAO}
+import model.db.dao.{AlbumDAO, ArtistDAO, CommentDAO, ListEntryDAO, ListExitDAO, SongDAO, TextDAO, YearDAO}
 import play.api.Logger
 import play.api.libs.json.Json
 import play.api.mvc.Result
@@ -20,6 +20,7 @@ class DataCache @Inject() (
                             albumDAO: AlbumDAO,
                             artistDAO: ArtistDAO,
                             songDAO: SongDAO,
+                            commentDAO: CommentDAO,
                             listEntryDAO: ListEntryDAO,
                             listExitDAO: ListExitDAO,
                             yearDAO: YearDAO,
@@ -177,6 +178,16 @@ class DataCache @Inject() (
         song <- songDAO.get(songId)
       } yield Ok(Json.toJson(Song.fromDb(song)))
     }
+  }
+
+  object FirstCommentPageCache extends Cache[Unit](_ => "comments/page/1") {
+    protected def loadData(id: Unit): Future[Result] = {
+      commentDAO.listPage(1).map(comments => Ok(Json.toJson(comments)))
+    }
+
+    def load(): Future[Result] = load(())
+
+    def reload(): Future[Result] = reload(())
   }
 
   object TextCache extends Cache[String](key => s"text/$key") {

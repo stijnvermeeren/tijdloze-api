@@ -14,7 +14,8 @@ import scala.concurrent.{ExecutionContext, Future}
 class CommentController @Inject()(
   authenticate: Authenticate,
   authenticateAdmin: AuthenticateAdmin,
-  commentDAO: CommentDAO
+  commentDAO: CommentDAO,
+  dataCache: DataCache
 )(implicit ec: ExecutionContext) extends InjectedController {
   def post() = Action.andThen(authenticate).async(parse.json) { implicit request =>
     val data = request.body.validate[CommentSave]
@@ -26,9 +27,9 @@ class CommentController @Inject()(
         if (request.user.displayName.isEmpty) {
           Future.successful(BadRequest("Set a display name before posting comments or sending chat messages."))
         } else {
-          commentDAO.create(request.user.id, commentSave.message, commentSave.parentId) map { _ =>
-            Ok("")
-          }
+          commentDAO.create(request.user.id, commentSave.message, commentSave.parentId)
+            .flatMap(_ => dataCache.FirstCommentPageCache.reload())
+            .map(_ => Ok(""))
         }
       }
     )
@@ -43,7 +44,9 @@ class CommentController @Inject()(
       commentSave => {
         commentDAO.get(commentId) flatMap { commentOption =>
           if (commentOption.exists(_.userId.contains(request.user.id))) {
-            commentDAO.update(commentId, commentSave.message).map(_ => Ok(""))
+            commentDAO.update(commentId, commentSave.message)
+              .flatMap(_ => dataCache.FirstCommentPageCache.reload())
+              .map(_ => Ok(""))
           } else {
             Future.successful(Unauthorized("Not permitted to update3 comment."))
           }
@@ -62,6 +65,7 @@ class CommentController @Inject()(
               case None => Future.successful(())
             }
           }
+          .flatMap(_ => dataCache.FirstCommentPageCache.reload())
           .map(_ => Ok(""))
       } else {
         Future.successful(Unauthorized("Not permitted to delete comment."))
@@ -79,6 +83,7 @@ class CommentController @Inject()(
               case None => Future.successful(())
             }
           }
+          .flatMap(_ => dataCache.FirstCommentPageCache.reload())
           .map(_ => Ok(""))
       } else {
         Future.successful(Unauthorized("Not permitted to restore comment."))
@@ -95,10 +100,14 @@ class CommentController @Inject()(
   }
 
   def listPage(page: Int) = Action.async { implicit rs =>
-    for {
-      comments <- commentDAO.listPage(page)
-    } yield {
-      Ok(Json.toJson(comments))
+    if (page == 1) {
+      dataCache.FirstCommentPageCache.load()
+    } else {
+      for {
+        comments <- commentDAO.listPage(page)
+      } yield {
+        Ok(Json.toJson(comments))
+      }
     }
   }
 
