@@ -13,7 +13,7 @@ class CoverArtArchiveAPI @Inject()(ws: WSClient, config: Config) {
     if (baseUrl.isEmpty) {
       Future.failed(new IllegalStateException("tijdloze.covers.serviceUrl must be configured"))
     } else {
-      ws.url(s"$baseUrl/$musicbrainzId.jpg").get().flatMap { response =>
+      ws.url(s"$baseUrl/$musicbrainzId").get().flatMap { response =>
         response.status match {
           case 200 => Future.successful(Some(musicbrainzId))
           case 404 => Future.successful(None)
