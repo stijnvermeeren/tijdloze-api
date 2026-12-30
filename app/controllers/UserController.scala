@@ -14,7 +14,8 @@ class UserController @Inject()(
   authenticateAdmin: AuthenticateAdmin,
   optionallyAuthenticate: OptionallyAuthenticate,
   userDAO: UserDAO,
-  logUserDisplayNameDAO: LogUserDisplayNameDAO
+  logUserDisplayNameDAO: LogUserDisplayNameDAO,
+  dataCache: DataCache
 )(implicit ec: ExecutionContext) extends InjectedController {
 
   def post() = Action.andThen(optionallyAuthenticate).async(parse.json) { implicit request =>
@@ -64,6 +65,7 @@ class UserController @Inject()(
         val displayName = displayNameForm.displayName
         if (displayName.trim.nonEmpty) {
           userDAO.setDisplayName(request.user.id, displayNameForm.displayName) flatMap { _ =>
+            dataCache.FirstCommentPageCache.removeAll()
             logUserDisplayNameDAO.save(request.user.id, displayNameForm.displayName) flatMap { _ =>
               userDAO.get(request.user.id) map {
                 case Some(dbUser) =>
