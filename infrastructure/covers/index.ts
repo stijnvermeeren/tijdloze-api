@@ -5,12 +5,27 @@ const coversBucket = new aws.s3.Bucket("covers", {
   forceDestroy: false,
 });
 
-new aws.s3.BucketPublicAccessBlock("coversPublicAccess", {
+const coversPublicAccess = new aws.s3.BucketPublicAccessBlock("coversPublicAccess", {
   bucket: coversBucket.id,
   blockPublicAcls: true,
-  blockPublicPolicy: true,
+  blockPublicPolicy: false,
   ignorePublicAcls: true,
-  restrictPublicBuckets: true,
+  restrictPublicBuckets: false,
+});
+
+new aws.s3.BucketPolicy("coversPublicRead", {
+  bucket: coversBucket.id,
+  policy: coversBucket.arn.apply((bucketArn) => JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [{
+      Effect: "Allow",
+      Principal: "*",
+      Action: "s3:GetObject",
+      Resource: `${bucketArn}/*`,
+    }],
+  })),
+}, {
+  dependsOn: [coversPublicAccess],
 });
 
 new aws.s3.BucketServerSideEncryptionConfiguration("coversEncryption", {
@@ -111,3 +126,6 @@ new aws.apigatewayv2.Stage("coverStage", {
 });
 
 export const coverServiceUrl = coverApi.apiEndpoint;
+export const coverImagesUrl = coversBucket.bucketRegionalDomainName.apply(
+  (domain) => `https://${domain}`,
+);

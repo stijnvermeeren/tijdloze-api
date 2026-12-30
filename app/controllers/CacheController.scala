@@ -14,6 +14,7 @@ class CacheController @Inject()(
       dataCache.ArtistDataCache.removeAll()
       dataCache.AlbumDataCache.removeAll()
       dataCache.SongDataCache.removeAll()
+      dataCache.FirstCommentPageCache.removeAll()
       dataCache.TextCache.removeAll()
       Ok("")
     }

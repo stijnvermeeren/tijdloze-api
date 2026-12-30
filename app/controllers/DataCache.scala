@@ -3,7 +3,7 @@ package controllers
 import model.{AlbumId, ArtistId, SongId}
 import model.api.{Album, Artist, CoreAlbum, CoreArtist, CoreData, CoreDataId, CoreList, CoreSong, Song, Text}
 import model.db.ListEntry
-import model.db.dao.{AlbumDAO, ArtistDAO, ListEntryDAO, ListExitDAO, SongDAO, TextDAO, YearDAO}
+import model.db.dao.{AlbumDAO, ArtistDAO, CommentDAO, ListEntryDAO, ListExitDAO, SongDAO, TextDAO, YearDAO}
 import play.api.Logger
 import play.api.libs.json.Json
 import play.api.mvc.Result
@@ -20,6 +20,7 @@ class DataCache @Inject() (
                             albumDAO: AlbumDAO,
                             artistDAO: ArtistDAO,
                             songDAO: SongDAO,
+                            commentDAO: CommentDAO,
                             listEntryDAO: ListEntryDAO,
                             listExitDAO: ListExitDAO,
                             yearDAO: YearDAO,
@@ -30,15 +31,23 @@ class DataCache @Inject() (
 
   abstract class Cache[T](key: T => String) {
     protected val cacheMap = concurrent.TrieMap[String, Future[Result]]()
+    private val reloadLock = new AnyRef
+    private val latestReloads = concurrent.TrieMap[String, Future[Result]]()
 
     protected def loadData(id: T): Future[Result]
 
     def removeAll(): Unit = {
-      cacheMap.clear()
+      reloadLock.synchronized {
+        cacheMap.clear()
+        latestReloads.clear()
+      }
     }
 
     def remove(id: T): Unit = {
-      cacheMap.remove(key(id))
+      reloadLock.synchronized {
+        cacheMap.remove(key(id))
+        latestReloads.remove(key(id))
+      }
     }
 
     def load(id: T): Future[Result] = {
@@ -46,25 +55,38 @@ class DataCache @Inject() (
     }
 
     def reload(id: T): Future[Result] = {
-      val dataFuture = loadData(id)
-      cacheMap.get(key(id)) match {
-        case Some(_) =>
-          // Already loaded: only replace value on success
-          dataFuture onComplete {
-            case Success(result) =>
-              cacheMap.put(key(id), Future.successful(result))
-            case Failure(e) =>
-              logger.error(s"Failure when loading data for ${key(id)}", e)
+      val cacheKey = key(id)
+      val dataFuture = reloadLock.synchronized {
+        val dataFuture = loadData(id)
+        val previousReload = latestReloads.put(cacheKey, dataFuture)
+        cacheMap.get(cacheKey) match {
+          case None =>
+            // Immediately cache the initial load to avoid parallel initialisation.
+            cacheMap.put(cacheKey, dataFuture)
+          case Some(cachedFuture) if previousReload.contains(cachedFuture) =>
+            // Replace an older in-flight initial load with the newer refresh.
+            cacheMap.put(cacheKey, dataFuture)
+          case Some(_) =>
+        }
+        dataFuture
+      }
+      dataFuture.onComplete {
+        case Success(result) =>
+          reloadLock.synchronized {
+            if (latestReloads.get(cacheKey).contains(dataFuture)) {
+              latestReloads.remove(cacheKey)
+              cacheMap.put(cacheKey, Future.successful(result))
+            }
           }
-        case None =>
-          // Not loaded yet: immediately set value to avoid parallel initialisation, remove again on error
-          cacheMap.put(key(id), dataFuture)
-          dataFuture onComplete {
-            case Failure(e) =>
-              logger.error(s"Failure when loading data for ${key(id)}", e)
-              cacheMap.remove(key(id))
-            case Success(_) =>
-
+        case Failure(e) =>
+          logger.error(s"Failure when loading data for $cacheKey", e)
+          reloadLock.synchronized {
+            if (latestReloads.get(cacheKey).contains(dataFuture)) {
+              latestReloads.remove(cacheKey)
+              if (cacheMap.get(cacheKey).contains(dataFuture)) {
+                cacheMap.remove(cacheKey)
+              }
+            }
           }
       }
 
@@ -177,6 +199,16 @@ class DataCache @Inject() (
         song <- songDAO.get(songId)
       } yield Ok(Json.toJson(Song.fromDb(song)))
     }
+  }
+
+  object FirstCommentPageCache extends Cache[Unit](_ => "comments/page/1") {
+    protected def loadData(id: Unit): Future[Result] = {
+      commentDAO.listPage(1).map(comments => Ok(Json.toJson(comments)))
+    }
+
+    def load(): Future[Result] = load(())
+
+    def reload(): Future[Result] = reload(())
   }
 
   object TextCache extends Cache[String](key => s"text/$key") {
